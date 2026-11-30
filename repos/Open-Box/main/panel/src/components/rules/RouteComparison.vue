@@ -11,13 +11,13 @@
   <div
     ref="gridRef"
     v-ease-height="[rule, terminal, actual, hidden.left, hidden.right]"
-    class="route-grid grid grid-cols-1 gap-x-3 text-sm md:grid-cols-2"
+    class="route-grid grid grid-cols-1 gap-x-[var(--app-card-space)] text-sm md:grid-cols-2"
     :class="{ 'route-hide-left': hidden.left, 'route-hide-right': hidden.right }"
   >
         <!-- 列头:左 = 规则路由 · 依据查询条件推算;右 = 真实路由 · 模拟终端 / 内核诊断 -->
         <!-- 列头:图标放在站号圆圈那一列、和圆圈同大;标题从各站文字的左边缘起(pl-12),上下对齐 -->
         <div
-          class="route-cell route-head relative flex items-start gap-2 border-x border-t pr-3 pl-12 pt-3 pb-2.5"
+          class="route-cell route-head relative flex items-start gap-2 border-x border-t py-[var(--app-card-space)] pr-[var(--app-card-space)] pl-12"
           :style="{ '--m-order': 0 }"
         >
           <MapIcon class="route-head-icon text-base-content/50" />
@@ -40,7 +40,7 @@
           </div>
         </div>
         <div
-          class="route-cell route-head relative mt-2 flex flex-wrap items-start gap-2 border-x border-t pr-3 pl-12 pt-3 pb-2.5 md:mt-0"
+          class="route-cell route-head relative mt-[var(--app-card-space)] flex flex-wrap items-start gap-2 border-x border-t py-[var(--app-card-space)] pr-[var(--app-card-space)] pl-12 md:mt-0"
           :style="{ '--m-order': 10 }"
         >
           <BoltIcon class="route-head-icon text-base-content/50" />
@@ -255,18 +255,15 @@
                 class="badge badge-sm badge-error badge-soft"
               >{{ $t('penetrationBlockedTitle') }}</span>
             </div>
-            <!-- 具体命中的第一条条目跟在站点集后面;完整条件和全部条目在「规则详情」里 -->
-            <template v-if="firstEntry">
-              <span class="badge badge-sm badge-ghost font-mono">{{ typeLabel(firstEntry.type) }}</span>
-              <span class="text-main font-mono text-xs">{{ firstEntry.value }}</span>
-              <span class="text-base-content/50 text-xs">{{ firstEntry.source === 'custom' ? $t('ruleSourceCustom') : firstEntry.source }}</span>
-            </template>
-
           </template>
           <template v-else>
             <span class="font-medium">{{ $t('routeRuleNoMatchFallback') }}</span>
-
           </template>
+          <!-- 改这个目标的分流:查询结果是当前目标的才给(结果还是上一个目标的时候不显示) -->
+          <ConnectionTargetRoutingButton
+            v-if="rule && !ruleError && ruleTarget === target"
+            :target="target"
+          />
           <template
             v-if="rule && !ruleError && !rule.matchError && (rule.matched || rule.routingStale || ruleAssumptions.relevant.length || ruleAssumptions.same.length)"
             #details
@@ -279,9 +276,8 @@
             <template v-if="rule.matched">
               <p v-if="rule.matched.viaIp">{{ $t('routeRuleHitByIp', { ip: rule.matched.viaIp }) }}</p>
               <p class="text-base-content/50 font-mono text-[11px] break-all">{{ conditionText }}</p>
-              <!-- 第一条已经跟在站点集后面显示了,这里只列其余的 -->
               <div
-                v-for="(e, i) in (rule.matched?.entries || []).slice(1, 9)"
+                v-for="(e, i) in (rule.matched?.entries || []).slice(0, 9)"
                 :key="`${e.source}-${e.type}-${e.value}-${i}`"
                 class="flex flex-wrap items-center gap-x-2"
               >
@@ -344,6 +340,11 @@
           <template v-else>
             <span class="text-base-content/50 text-xs">{{ $t('routeTestRuleUnknown') }}</span>
           </template>
+          <!-- 改分流:测试结果是当前目标的才给 -->
+          <ConnectionTargetRoutingButton
+            v-if="hasResult && !actualError && actualTargetIsCurrent"
+            :target="target"
+          />
           <template
             v-if="hasResult && !actualError && !ruleView.skipped"
             #details
@@ -401,13 +402,21 @@
           </template>
           <template v-else>
             <span class="font-medium">{{ actualEntry.value }}</span>
-            <span class="text-base-content/60 text-xs">{{ actualEntry.sub }}</span>
+            <span
+              v-if="actualEntry.sub"
+              class="text-base-content/60 text-xs"
+            >{{ actualEntry.sub }}</span>
           </template>
           <!-- 模拟终端:列出这条连接的系统转发证据(conntrack 原文、路由查询、NAT、nft 旁路集合、内核连接表) -->
           <template
-            v-if="hasResult && !actualError && (mode === 'terminal' ? entryEvidence.length > 0 : !dnsSkipped)"
+            v-if="hasResult && !actualError && (actualEntry.detail || (mode === 'terminal' ? entryEvidence.length > 0 : !dnsSkipped))"
             #details
           >
+            <!-- 内核诊断:一句话说明放在详情里(主行只留「面板回环入站」) -->
+            <p
+              v-if="actualEntry.detail"
+              :class="actualEntry.state === 'pending' ? 'route-note' : ''"
+            >{{ actualEntry.detail }}</p>
             <template v-if="mode === 'terminal'">
               <p
                 v-for="(e, i) in entryEvidence"
@@ -418,7 +427,7 @@
                 class="text-base-content/50 mr-1"
               >{{ e.label }}</span>{{ e.text }}</p>
             </template>
-            <p v-else>{{ $t('routeTestDomainTargetNote') }}</p>
+            <p v-else-if="!dnsSkipped">{{ $t('routeTestDomainTargetNote') }}</p>
           </template>
         </RouteStage>
 
@@ -676,6 +685,7 @@
         </RouteStage>
 
   </div>
+  <ConnectionTargetRoutingDialog v-model="routingTarget" />
 </template>
 
 <script lang="ts">
@@ -687,6 +697,9 @@ let capabilityPromise: Promise<OpenboxTerminalCapability> | null = null
 <script setup lang="ts">
 import type { OpenboxDnsAssumption, OpenboxPenetrationResult, OpenboxRouteTest, OpenboxRuleAssumption, OpenboxTerminalEntry, OpenboxTerminalMissing, OpenboxTerminalTest } from '@/api/openbox'
 import { fetchTerminalCapability, queryPenetration, testRoute, testTerminal, type OpenboxProbeMethod } from '@/api/openbox'
+import ConnectionTargetRoutingButton from '@/components/connections/ConnectionTargetRoutingButton.vue'
+import ConnectionTargetRoutingDialog from '@/components/connections/ConnectionTargetRoutingDialog.vue'
+import { OPEN_TARGET_ROUTING } from '@/components/connections/targetRoutingKey'
 import ProxyName from '@/components/proxies/ProxyName.vue'
 import RouteChainHops from '@/components/proxies/RouteChainHops.vue'
 import RouteStage from '@/components/rules/RouteStage.vue'
@@ -696,7 +709,7 @@ import { vEaseHeight } from '@/directives/easeHeight'
 import { ruleTypeLabelKey } from '@/helper/ruleType'
 import { outboundDisplayName, proxyMap } from '@/store/proxies'
 import { ArrowPathIcon, ArrowRightCircleIcon, BoltIcon, MapIcon, NoSymbolIcon } from '@heroicons/vue/24/outline'
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 // target 是拿去查规则 / DNS 的主机名;port 只给真实访问用
@@ -704,8 +717,16 @@ const props = defineProps<{ target: string; port?: number | null }>()
 const emit = defineEmits<{ matched: [index: number | null] }>()
 const { t } = useI18n()
 
+// 「改分流」按钮点开的弹窗:按钮是从祖先 provide 的函数打开的,这个页面自己接住
+const routingTarget = ref('')
+provide(OPEN_TARGET_ROUTING, (target: string) => {
+  routingTarget.value = target
+})
+
 // ---------- 规则路由(推算) ----------
 const rule = ref<OpenboxPenetrationResult | null>(null)
+// 现在显示的规则查询结果是针对哪个目标的(输入已经变了、结果还是上一个目标的时候,不给「改分流」)
+const ruleTarget = ref('')
 const ruleLoading = ref(false)
 const ruleError = ref('')
 let ruleTimer = 0
@@ -715,9 +736,11 @@ const runRule = async () => {
   ruleLoading.value = true
   ruleError.value = ''
   try {
-    const r = await queryPenetration(props.target)
+    const queried = props.target
+    const r = await queryPenetration(queried)
     if (mine !== ruleSeq) return
     rule.value = r
+    ruleTarget.value = queried
     emit('matched', r.matched ? r.matched.index : null)
   } catch (err) {
     if (mine !== ruleSeq) return
@@ -945,7 +968,6 @@ const ownerView = computed<{ proxy: string; text: string }>(() => {
   return proxyMap.value[fallback] ? { proxy: fallback, text: '' } : { proxy: '', text: fallback }
 })
 // 具体命中的第一条条目(规则集解码出来的,或站点集里手写的),跟在站点集名后面显示
-const firstEntry = computed(() => rule.value?.matched?.entries?.[0] || null)
 const ruleReject = computed(() => rule.value?.matched?.action === 'reject')
 // 推算里按"不满足它"跳过的规则,写成一行人话:第 N 条只在<条件>时生效(<去向>);查询没给<信息>,按不满足它的情况推算
 const needWord = (n: string) =>
@@ -1137,6 +1159,11 @@ const missingText = computed(() => {
   return list.map((m) => t(`routeTermMissing_${m}`)).join(t('routeListJoin'))
 })
 const hasResult = computed(() => (mode.value === 'terminal' ? Boolean(termResult.value) : Boolean(actual.value)))
+// 真实路由的测试结果是不是针对当前目标的(输入变了、结果还是上一个目标的时候,不给「改分流」)
+const actualTargetIsCurrent = computed(() => {
+  const r = mode.value === 'terminal' ? termResult.value : actual.value
+  return !!r?.target && r.target.toLowerCase() === props.target.toLowerCase()
+})
 const placeholderText = computed(() => (actualError.value ? '—' : actualLoading.value ? t('routeExitStatusTesting') : termBlock.value ? '—' : t('routeCmpWaiting')))
 const actualPill = computed<{ text: string; tone: Tone }>(() => {
   if (actualError.value) return { text: t('routeCmpPillFailed'), tone: 'error' }
@@ -1203,11 +1230,11 @@ const kernelDns = computed<DnsView>(() => {
 // ③ 右(内核诊断):只有连接表里认出了这条连接,才能说"经过了内核"
 const kernelEntry = computed(() => {
   const e = actual.value?.exit
-  if (!e || actualError.value) return { state: 'ok' as RouteStageState, value: '', sub: '', badge: undefined as string | undefined, tone: 'muted' as Tone }
-  if (e.chains?.length || e.rule || e.destinationIP) return { state: 'ok' as RouteStageState, value: t('routeEntryPanelInbound'), sub: t('routeEntryPanelKernel'), badge: t('routeEntryEntered'), tone: 'good' as Tone }
-  if (e.error && /^inbound:/i.test(e.error)) return { state: 'pending' as RouteStageState, value: t('routeEntryUnknown'), sub: t('routeTestErrInbound'), badge: t('routeEntryUnknown'), tone: 'pending' as Tone }
-  if (e.notSeen) return { state: 'pending' as RouteStageState, value: t('routeEntryPanelNotSeen'), sub: t(e.error ? 'routeTestNotSeenFailed' : 'routeTestNotSeen'), badge: t('routeEntryUnknown'), tone: 'pending' as Tone }
-  return { state: 'pending' as RouteStageState, value: t('routeEntryUnknown'), sub: e.connectionsError || '', badge: t('routeEntryUnknown'), tone: 'pending' as Tone }
+  if (!e || actualError.value) return { state: 'ok' as RouteStageState, value: '', sub: '', detail: '', badge: undefined as string | undefined, tone: 'muted' as Tone }
+  if (e.chains?.length || e.rule || e.destinationIP) return { state: 'ok' as RouteStageState, value: t('routeEntryPanelInbound'), sub: '', detail: t('routeEntryPanelKernel'), badge: t('routeEntryEntered'), tone: 'good' as Tone }
+  if (e.error && /^inbound:/i.test(e.error)) return { state: 'pending' as RouteStageState, value: t('routeEntryUnknown'), sub: '', detail: t('routeTestErrInbound'), badge: t('routeEntryUnknown'), tone: 'pending' as Tone }
+  if (e.notSeen) return { state: 'pending' as RouteStageState, value: t('routeEntryPanelNotSeen'), sub: '', detail: t(e.error ? 'routeTestNotSeenFailed' : 'routeTestNotSeen'), badge: t('routeEntryUnknown'), tone: 'pending' as Tone }
+  return { state: 'pending' as RouteStageState, value: t('routeEntryUnknown'), sub: '', detail: e.connectionsError || '', badge: t('routeEntryUnknown'), tone: 'pending' as Tone }
 })
 // 走节点、拿到的是真实 IP:节点按它直接连。这个地址是不是节点位置就近的 CDN,看那次解析是经节点问的还是直连问的
 const exitNodeNote = computed(() => {
@@ -1338,15 +1365,15 @@ const reasonText = (e: OpenboxTerminalEntry) => {
 const termEntry = computed(() => {
   const tr = termResult.value
   const e = tr?.entry
-  if (!tr || !e) return { state: 'ok' as RouteStageState, value: '', sub: '', badge: undefined as string | undefined, tone: 'muted' as Tone }
-  if (e.kind === 'bypass') return { state: 'ok' as RouteStageState, value: t('routeTermEntryBypass'), sub: t('routeTermEntryBypassSub', { device: e.device || '' }), badge: t('routeTermBypassed'), tone: 'good' as Tone }
+  if (!tr || !e) return { state: 'ok' as RouteStageState, value: '', sub: '', detail: '', badge: undefined as string | undefined, tone: 'muted' as Tone }
+  if (e.kind === 'bypass') return { state: 'ok' as RouteStageState, value: t('routeTermEntryBypass'), sub: t('routeTermEntryBypassSub', { device: e.device || '' }), detail: '', badge: t('routeTermBypassed'), tone: 'good' as Tone }
   if (e.kind === 'kernel') {
     const sub = e.via === 'redirect'
       ? t('routeTermEntryRedirectSub', { port: e.redirectPort ?? '' })
       : e.via === 'tun' ? t('routeTermEntryTunSub', { device: e.evidence.tunDevice || 'tun' }) : t('routeTermEntrySeenSub')
-    return { state: 'ok' as RouteStageState, value: t('routeEntryKernel'), sub, badge: t('routeEntryEntered'), tone: 'good' as Tone }
+    return { state: 'ok' as RouteStageState, value: t('routeEntryKernel'), sub, detail: '', badge: t('routeEntryEntered'), tone: 'good' as Tone }
   }
-  return { state: 'pending' as RouteStageState, value: t('routeTermEntryUnknown'), sub: reasonText(e), badge: t('routeEntryUnknown'), tone: 'pending' as Tone }
+  return { state: 'pending' as RouteStageState, value: t('routeTermEntryUnknown'), sub: reasonText(e), detail: '', badge: t('routeEntryUnknown'), tone: 'pending' as Tone }
 })
 const entryEvidence = computed<DetailLine[]>(() => {
   const tr = termResult.value
@@ -1394,16 +1421,18 @@ const actualRule = computed<{ state: RouteStageState; badge?: string; tone: Tone
   return { state: 'pending', badge: t('routeEntryUnknown'), tone: 'pending' }
 })
 // ⑤:旁路 → "系统转发,经 WAN 设备直接出去";进内核 → 内核记录的链路;都带 HTTP 结果
+// 「规则匹配」那一站已经写了连接归属(链路第一跳),出口这一站就不再重复,只留后面的;只有一跳时原样保留
+const withoutOwnerHop = (chains: string[]) => (chains.length > 1 ? chains.slice(1) : chains)
 const exitView = computed(() => {
   if (mode.value === 'terminal') {
     const tr = termResult.value
     const x = tr?.exit
     if (!tr || !x) return { chains: [] as string[], status: undefined as number | undefined, error: '', ms: undefined as number | undefined, forward: null as { device: string; gateway: string } | null, challenge: '' }
     const forward = tr.entry?.kind === 'bypass' ? { device: x.forward?.device || tr.entry.device || '', gateway: x.forward?.gateway || tr.entry.gateway || '' } : null
-    return { chains: tr.kernel?.chains || [], status: x.status, error: x.error || '', ms: x.ms, forward, challenge: x.challenge || '' }
+    return { chains: withoutOwnerHop(tr.kernel?.chains || []), status: x.status, error: x.error || '', ms: x.ms, forward, challenge: x.challenge || '' }
   }
   const e = actual.value?.exit
-  return { chains: e?.chains || [], status: e?.status, error: e?.error || '', ms: e?.ms, forward: null, challenge: e?.challenge || '' }
+  return { chains: withoutOwnerHop(e?.chains || []), status: e?.status, error: e?.error || '', ms: e?.ms, forward: null, challenge: e?.challenge || '' }
 })
 const actualExit = computed<{ state: RouteStageState; badge?: string; tone: Tone }>(() => {
   if (!hasResult.value || actualError.value) return { state: 'ok', tone: 'muted' }
